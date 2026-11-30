@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="lt">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111111">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="GPS Photo">
+  <link rel="manifest" href="manifest.json">
+  <title>GPS Photo</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; background:#101114; color:#fff; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; display:flex; justify-content:center; }
+    main { width:min(100%,520px); padding:28px 20px 40px; text-align:center; }
+    .mark { font-size:48px; margin:18px 0 8px; }
+    h1 { font-size:30px; margin:0 0 10px; }
+    p { color:#b9bbc2; line-height:1.45; }
+    .coords { margin:22px 0; padding:16px 10px; background:#202229; border-radius:12px; font-size:20px; font-variant-numeric:tabular-nums; min-height:58px; }
+    button, .filelabel { display:block; width:100%; border:0; border-radius:14px; padding:17px 14px; margin:12px 0; font-size:18px; font-weight:650; color:white; background:#1677ee; }
+    button:disabled { opacity:.45; }
+    .secondary { background:#30343d; }
+    input { display:none; }
+    #preview { display:none; width:100%; margin-top:18px; border-radius:10px; }
+    #status { min-height:44px; font-size:14px; color:#c6c8ce; }
+    .hint { font-size:13px; color:#8f929b; margin-top:24px; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="mark">📍</div>
+  <h1>GPS Photo</h1>
+  <p>Nufotografuok – koordinatės automatiškai atsiras ant nuotraukos.</p>
+  <div class="coords" id="coords">GPS vieta dar nenustatyta</div>
+  <button id="locate">1. Nustatyti GPS vietą</button>
+  <label class="filelabel" id="cameraLabel" for="camera" style="display:none">2. Fotografuoti</label>
+  <input id="camera" type="file" accept="image/*" capture="environment">
+  <img id="preview" alt="Nuotraukos peržiūra">
+  <button id="save" class="secondary" style="display:none">Išsaugoti / bendrinti nuotrauką</button>
+  <div id="status">Leisk Safari naudoti vietą ir kamerą, kai paprašys.</div>
+  <p class="hint">Geriausiam GPS tikslumui fotografuok lauke. Koordinatės rodomos formatu 55.683931, 21.248953.</p>
+</main>
+<script>
+let gpsText = null;
+let outputBlob = null;
+const locateBtn = document.getElementById('locate');
+const cameraLabel = document.getElementById('cameraLabel');
+const cameraInput = document.getElementById('camera');
+const coords = document.getElementById('coords');
+const statusEl = document.getElementById('status');
+const preview = document.getElementById('preview');
+const saveBtn = document.getElementById('save');
+
+locateBtn.addEventListener('click', () => {
+  if (!navigator.geolocation) {
+    statusEl.textContent = 'Ši naršyklė nepalaiko GPS vietos nustatymo.';
+    return;
+  }
+  locateBtn.disabled = true;
+  statusEl.textContent = 'Gaunamos GPS koordinatės…';
+  navigator.geolocation.getCurrentPosition(pos => {
+    const lat = pos.coords.latitude;
+    const lon = pos.coords.longitude;
+    gpsText = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+    coords.textContent = gpsText;
+    cameraLabel.style.display = 'block';
+    statusEl.textContent = `GPS gautas. Tikslumas pagal telefoną: apie ${Math.round(pos.coords.accuracy)} m. Dabar fotografuok.`;
+    locateBtn.disabled = false;
+  }, err => {
+    const messages = {
+      1: 'Neleista naudoti vietos. iPhone nustatymuose įjunk Safari Location leidimą.',
+      2: 'Nepavyko nustatyti vietos. Pabandyk lauke.',
+      3: 'GPS užklausa užtruko. Bandyk dar kartą.'
+    };
+    statusEl.textContent = messages[err.code] || 'Nepavyko gauti GPS vietos.';
+    locateBtn.disabled = false;
+  }, { enableHighAccuracy:true, timeout:25000, maximumAge:0 });
+});
+
+cameraInput.addEventListener('change', async () => {
+  const file = cameraInput.files && cameraInput.files[0];
+  if (!file || !gpsText) return;
+  statusEl.textContent = 'Dedamos koordinatės ant nuotraukos…';
+  try {
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0);
+    const bandH = Math.max(54, canvas.height * 0.052);
+    const y = (canvas.height - bandH) / 2;
+    ctx.fillStyle = 'rgba(0,0,0,0.58)';
+    ctx.fillRect(0, y, canvas.width, bandH);
+    const fontSize = Math.min(Math.max(canvas.width * 0.047, 22), 72);
+    ctx.font = `400 ${fontSize}px -apple-system, BlinkMacSystemFont, Arial, sans-serif`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(gpsText, canvas.width / 2, y + bandH / 2);
+    outputBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.96));
+    if (!outputBlob) throw new Error('Nepavyko apdoroti nuotraukos.');
+    preview.src = URL.createObjectURL(outputBlob);
+    preview.style.display = 'block';
+    saveBtn.style.display = 'block';
+    statusEl.textContent = 'Paruošta! Patikrink nuotrauką ir išsaugok.';
+    bitmap.close();
+  } catch (e) {
+    statusEl.textContent = 'Klaida apdorojant nuotrauką: ' + e.message;
+  }
+});
+
+saveBtn.addEventListener('click', async () => {
+  if (!outputBlob) return;
+  const file = new File([outputBlob], `GPS_Photo_${Date.now()}.jpg`, {type:'image/jpeg'});
+  try {
+    if (navigator.canShare && navigator.canShare({files:[file]}) && navigator.share) {
+      await navigator.share({files:[file], title:'GPS Photo'});
+      statusEl.textContent = 'Pasirink „Save Image“ / „Išsaugoti vaizdą“, kad nuotrauka atsidurtų galerijoje.';
+    } else {
+      const url = URL.createObjectURL(outputBlob);
+      const a = document.createElement('a');
+      a.href = url; a.download = file.name; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      statusEl.textContent = 'Nuotrauka paruošta atsisiųsti. iPhone gali pasiūlyti ją išsaugoti į Failus.';
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') statusEl.textContent = 'Nepavyko bendrinti: ' + e.message;
+  }
+});
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
+</script>
+</body>
+</html>
